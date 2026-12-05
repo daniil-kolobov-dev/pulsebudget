@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+  <meta name="color-scheme" content="light">
+  <title>Pulsebudget — QNX 8.0 timing review</title>
+  <link rel="stylesheet" href="pulse.css">
+  <script defer src="scheduler.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#workspace">Skip to workbench</a>
+  <header class="mast">
+    <div class="frame mast-inner">
+      <a class="wordmark" href="#top" aria-label="Pulsebudget, back to top">
+        <svg class="brand-icon" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8"/><path d="M5 17h6l3-8 4 14 3-6h6" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        Pulsebudget
+      </a>
+      <nav aria-label="Sections"><a href="#workspace">Workbench</a><a href="#qnx">QNX review guide <span aria-hidden="true">↘</span></a></nav>
+      <span class="host mono"><span></span> OFFLINE HOST TOOL</span>
+    </div>
+  </header>
+  <main class="frame" id="top">
+    <header class="intro">
+      <div><div class="eyebrow mono">QNX 8.0 <span> / </span> TIMING WORKBENCH</div>
+        <h1>Timing budget review</h1>
+        <p>Model periodic FIFO threads on one core. See which deadlines slip, and what ran instead.</p>
+      </div>
+      <div class="intro-tags"><span>1 CORE</span><span>SCHED_FIFO</span><span>SIMULATION</span></div>
+    </header>
+    <noscript><p class="error">Enable JavaScript to run the local scheduling model.</p></noscript>
+    <div class="workspace" id="workspace">
+      <aside class="panel setup" aria-labelledby="setup-title">
+        <h2 id="setup-title"><span class="index mono">01</span> Workload</h2>
+        <form id="settings" novalidate>
+          <label for="scenario">Synthetic scenario</label>
+          <select id="scenario"></select>
+          <p class="guide" id="scenario-note"></p>
+          <div class="params">
+            <div><label for="horizon">Window</label><div class="input-unit"><input id="horizon" type="number" min="0.001" max="5000" step="0.001" value="60"><span>ms</span></div></div>
+            <div><label for="scale">CPU budget scale</label><div class="input-unit"><input id="scale" type="number" min="25" max="250" step="1" value="100"><span>%</span></div></div>
+          </div>
+          <div class="scale-note">Scales execution time only.</div>
+          <div class="editor-label"><label for="csv">Task CSV</label><span class="mono">EDITABLE</span></div>
+          <textarea id="csv" rows="7" spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="csv-help" wrap="off"></textarea>
+          <details id="csv-help" class="format"><summary>CSV columns &amp; limits</summary>
+            <p>Keep the header and enter one row per thread. Columns: name, priority, period, CPU budget, relative deadline, first-release offset. Times are in milliseconds (up to 3 decimals). Quote names that contain commas, and double any literal quotes.</p>
+            <p>Priority 1–253; higher runs first. Time fields are 0.001–60,000 ms, except offset can be zero; relative deadlines can exceed periods. Limit: 12 threads, 3,000 releases, 5,000 ms per run.</p>
+          </details>
+          <p id="error" class="error" role="alert" hidden></p>
+          <div class="actions"><button class="run" type="submit">Run simulation <span aria-hidden="true">→</span></button><button class="reset" id="reset" type="button">Reset</button></div>
+          <p class="setup-status mono" id="setup-status" role="status"></p>
+          <p id="priority-note" class="target-note" hidden><strong>QNX target check:</strong> This run includes priorities above 63, the default unprivileged ceiling. Verify <code>PROCMGR_AID_PRIORITY</code> and the target’s <code>procnto -P</code> setting.</p>
+        </form>
+      </aside>
+      <div class="results">
+        <div class="metrics" aria-label="Latest run metrics">
+          <div class="metric"><div class="metric-title">CPU demand</div><strong id="demand">—</strong><span class="metric-note">Σ scaled budget / period</span></div>
+          <div class="metric"><div class="metric-title">CPU occupied</div><strong id="occupied">—</strong><span class="metric-note" id="busy-note">Busy time in window</span></div>
+          <div class="metric"><div class="metric-title">Deadlines missed</div><strong id="misses">—</strong><span class="metric-note" id="due-note">Among jobs due in window</span></div>
+          <div class="metric"><div class="metric-title">Preemptions</div><strong id="preemptions">—</strong><span class="metric-note">Interruptions mid-job</span></div>
+        </div>
+        <section class="panel timeline" aria-labelledby="timeline-title">
+          <div class="panel-head">
+            <div><h2 id="timeline-title"><span class="index mono">02</span> Dispatch timeline</h2><p>Lanes in descending priority. Select a bar to inspect its job.</p></div>
+            <span class="run-badge mono" id="run-badge">AWAITING RUN</span>
+          </div>
+          <div class="chart-toolbar">
+            <div class="legend" aria-label="Chart legend"><span><i class="leg-run"></i> Running</span><span><i class="leg-release">▲</i> Release</span><span><i class="leg-deadline">│</i> Deadline</span><span><i class="leg-miss">◆</i> Miss</span></div>
+            <div class="zoom"><button type="button" id="back" aria-label="Previous time range">←</button><select id="zoom" aria-label="Timeline zoom"><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option></select><button type="button" id="forward" aria-label="Next time range">→</button></div>
+          </div>
+          <div class="plot-scroll" tabindex="0" aria-label="Timeline plot, horizontally scrollable on small screens"><svg id="chart" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="CPU dispatch timeline"></svg></div>
+          <p id="range" class="range mono"></p>
+        </section>
+        <section class="panel inspector" aria-labelledby="inspect-title">
+          <div class="panel-head"><div><h2 id="inspect-title"><span class="index mono">03</span> Job inspector</h2><p>See how CPU time was spent before this job finished or came due.</p></div><button type="button" class="small" id="jump">First miss <span aria-hidden="true">↗</span></button></div>
+          <div class="inspect-controls"><label for="job">Job</label><select id="job"></select><span class="outcome mono" id="outcome" aria-live="polite"></span></div>
+          <p class="job-facts mono" id="job-facts"></p>
+          <div id="breakdown"></div>
+          <p class="insight" id="insight" aria-live="polite"></p>
+        </section>
+      </div>
+    </div>
+    <section class="panel task-panel" aria-labelledby="tasks-title">
+      <div class="panel-head"><div><h2 id="tasks-title"><span class="index mono">04</span> Per-thread results</h2><p>Response = finish − release. Slack = deadline − finish. Both use completed jobs only.</p></div><span class="run-badge mono" id="release-count">0 JOBS</span></div>
+      <div class="table-scroll" tabindex="0" aria-label="Per-thread results, horizontally scrollable on small screens">
+        <table><thead><tr><th scope="col">Thread</th><th scope="col">Priority</th><th scope="col">Budget (ms)</th><th scope="col">Missed / due</th><th scope="col">Open work</th><th scope="col">Max response (ms)</th><th scope="col">Min slack (ms)</th></tr></thead><tbody id="task-rows"></tbody></table>
+      </div>
+      <p class="footnote">Open work counts unfinished releases, including those already late. A dash means no job completed.</p>
+    </section>
+    <section class="qnx" id="qnx" aria-labelledby="qnx-title">
+      <header><div class="eyebrow mono">INTERPRETATION / TARGET CHECKS</div><h2 id="qnx-title">From model to QNX 8.0 target</h2><p>Use this host-side simulation to ask better timing questions. A clean window is not a schedulability proof, a WCET measurement, or a QNX runtime result.</p></header>
+      <details open><summary>Scheduling model and boundaries</summary><div class="detail-copy">
+        <p>The highest numeric priority among ready threads runs. An equal-priority arrival waits at the tail; a preempted FIFO thread resumes ahead of its peers. There is no round-robin quantum. Simultaneous equal-priority releases use CSV order as a deterministic model choice. <a href="https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.prog/topic/overview_SCHEDS.html">QNX scheduling policies</a> · <a href="https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.sys_arch/topic/kernel_Scheduling_priority.html">QNX ready queues</a></p>
+        <p>Threads are independent and CPU-only. Each row is one periodic thread. After finishing a job, the thread takes its next job without yielding if that job has already been released. Releases stay fixed at <code>offset + k × period</code>; overruns are neither dropped nor coalesced. An exact-deadline finish is on time. Releases at the right edge are excluded; deadlines there are included. A deadline beyond the edge is unassessed unless the job already finished on time.</p>
+        <p>No context-switch cost, interrupts or ISTs, release jitter, blocking, IPC or mutex priority inheritance, mixed policies, multicore displacement or other system threads are modeled. Budget is a supplied estimate, not measured CPU time. Demand above 100% implies long-run overload; demand below 100% does not guarantee deadlines.</p>
+      </div></details>
+      <details><summary>QNX priority, policy and CPU affinity</summary><div class="detail-copy">
+        <p>Check each thread with <code>pthread_getschedparam()</code>: confirm <code>SCHED_FIFO</code> and compare configured with current priority. Query the target’s priority limits and confirm <code>PROCMGR_AID_PRIORITY</code> and the <code>procnto -P</code> configuration for any elevated priority. The model’s 1–253 range is not a permission check: priority 0 is idle, 255 is reserved, and the clock IST priority defaults to 254 but is configurable. <a href="https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.prog/topic/overview_Priority_range.html">QNX priority range</a></p>
+        <p>On multicore QNX, inspect the effective runmask and CPU cluster. Use a uniprocessor target or verify that the modeled threads contend for a single CPU; CPU pinning alone does not remove other activity. <a href="https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.prog/topic/multicore_processor_affinity.html">QNX processor affinity</a></p>
+      </div></details>
+      <details><summary>Periodic release, IPC and on-target trace</summary><div class="detail-copy">
+        <p>For an absolute release loop, review <code>clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, …)</code>. A timestamp already in the past returns immediately; check whether the application's overrun policy actually catches up, skips, or rephases. Inspect <code>ClockPeriod()</code> and measure wake time against the scheduled timestamp; the simulator places releases exactly. <a href="https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.lib_ref/topic/c/clock_nanosleep.html">QNX absolute sleep</a> · <a href="https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.lib_ref/topic/c/clockperiod.html">QNX clock period</a></p>
+        <p><code>MsgReceive()</code> can block and message handling can change effective priorities. Include servers, mutex contention, and interrupt/IST activity when comparing a target trace to this idealized model. Capture a <code>.kev</code> trace with <code>tracelogger</code> on an instrumented target; inspect READY-to-RUNNING delay, CPU time per activation, and effective priorities in System Profiler. <a href="https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.lib_ref/topic/m/msgreceive.html">QNX message receive</a> · <a href="https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.utilities/topic/t/tracelogger.html">QNX kernel trace capture</a></p>
+      </div></details>
+    </section>
+  </main>
+  <footer class="frame footer"><span>Pulsebudget · host-side prototype</span><span>No target connection, uploads or telemetry.</span></footer>
+</body>
+</html>
